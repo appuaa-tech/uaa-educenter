@@ -7940,5 +7940,291 @@ alertsFor = function(s){ const A = _alertsForAU.apply(this, arguments);
     A.push({lvl:'info', t:'Reevaluación de cierre de año pendiente', d:`Evaluación inicial del ${fmt(e.fecha)} (${e.tabulacion.prueba}). Aplica la misma prueba para comparar el avance del año.`, tab:'evaluaciones', sid:s.id, nombre:s.nombre}); } }
   return A; };
 
+/* ================= Informes imprimibles: mismo formato en pantalla, al imprimir y al pegar en Word ================= */
+/* Problema: las casillas, las líneas para completar y los recuadros de las autorizaciones tenían sus estilos solo en la
+   pantalla de la plataforma. Al imprimir, descargar o pegar en Word se perdían. Ahora se dibujan con elementos que no
+   dependen de una hoja de estilos: casillas como símbolo ☐/☒, líneas como guiones bajos y recuadros como tablas. */
+const CHK_FONT = `font-family:'Segoe UI Symbol','DejaVu Sans','Arial Unicode MS',Arial,sans-serif`;
+function rptFijo(html){
+  if(!/class="(opt|line|box)"|class="line"/.test(html)) return html;
+  const T = document.createElement('template'); T.innerHTML = html;
+  T.content.querySelectorAll('.opt').forEach(o=>{
+    const i = o.querySelector('i'); const on = !!(i && i.textContent.trim()); const sp = o.querySelector('span');
+    const p = document.createElement('p'); p.className = 'opt-p';
+    p.setAttribute('style', 'margin:5px 0;padding-left:24px;text-indent:-24px;line-height:1.45');
+    p.innerHTML = `<span style="${CHK_FONT};font-size:13pt;line-height:1;vertical-align:-1px">${on?'☒':'☐'}</span>&nbsp;&nbsp;` + (sp ? sp.innerHTML : '');
+    o.replaceWith(p);
+  });
+  T.content.querySelectorAll('span.line').forEach(l=>{
+    const w = parseInt((l.getAttribute('style')||'').match(/min-width:\s*(\d+)/)?.[1] || '180', 10);
+    const sp = document.createElement('span'); sp.textContent = '_'.repeat(Math.max(10, Math.round(w/6.5)));
+    sp.setAttribute('style', 'letter-spacing:0;white-space:nowrap'); l.replaceWith(sp);
+  });
+  T.content.querySelectorAll('div.box').forEach(b=>{
+    const min = parseInt((b.getAttribute('style')||'').match(/min-height:\s*(\d+)/)?.[1] || '56', 10);
+    const t = document.createElement('table'); t.className = 'box-t';
+    t.setAttribute('style', 'width:100%;border-collapse:collapse;margin:4px 0 10px');
+    t.innerHTML = `<tbody><tr><td style="border:1px solid #888;height:${min}px;vertical-align:top;padding:6px 8px;white-space:pre-wrap">${b.innerHTML || '&nbsp;'}</td></tr></tbody>`;
+    b.replaceWith(t);
+  });
+  T.content.querySelectorAll('.aut-txt p').forEach(p=>{ if(!/text-align/.test(p.getAttribute('style')||'')) p.setAttribute('style', (p.getAttribute('style')||'')+';text-align:justify'); });
+  return T.innerHTML;
+}
+const _buildReportAV = buildReport;
+buildReport = function(){ return rptFijo(_buildReportAV.apply(this, arguments)); };
+
+/* --- al copiar para Word o Google Docs: la diagramación se arma con tablas, que ambos respetan --- */
+function paraWord(html){
+  const T = document.createElement('template'); T.innerHTML = html; const C = T.content;
+  const tbl = (rows, st) => { const t = document.createElement('table'); t.setAttribute('width', '100%'); t.setAttribute('cellpadding', '0'); t.setAttribute('cellspacing', '0'); t.setAttribute('style', 'width:100%;border-collapse:collapse;'+(st||'')); t.innerHTML = '<tbody>'+rows+'</tbody>'; return t; };
+  C.querySelectorAll('header.r-head').forEach(h=>{
+    const img = h.querySelector('img'), inst = h.querySelector('.inst'), fol = h.querySelector('.r-folio');
+    const instH = inst ? [...inst.children].map((c,i)=>i===0 ? `<b style="color:#002D82;font-size:12pt">${c.innerHTML}</b>` : `<span style="font-size:8.5pt;color:#5a6380">${c.innerHTML}</span>`).join('<br>') : '';
+    h.replaceWith(tbl(`<tr>${img?`<td style="width:60px;vertical-align:middle;padding:0 8px 6px 0"><img src="${img.getAttribute('src')}" width="48" style="width:48px;height:auto"></td>`:''}<td style="vertical-align:middle;padding:0 0 6px">${instH}</td><td style="text-align:right;vertical-align:middle;font-size:8.5pt;color:#5a6380;padding:0 0 6px">${fol?fol.innerHTML:''}</td></tr>`, 'border-bottom:3px solid #002D82;margin-bottom:2px'));
+  });
+  C.querySelectorAll('.r-band').forEach(b=>b.remove());
+  C.querySelectorAll('table.box-t').forEach(t=>{ t.setAttribute('width','100%'); const td = t.querySelector('td'); const h = (td.getAttribute('style')||'').match(/height:(\d+)px/); if(h) td.setAttribute('height', h[1]); });
+  C.querySelectorAll('.kv').forEach(k=>{
+    const cells = [...k.children].map(d=>({w2:d.classList.contains('w2'), lab:d.querySelector('span')?.innerHTML||'', val:(()=>{ const c = d.cloneNode(true); c.querySelector('span')?.remove(); return c.innerHTML; })()}));
+    let rows = '', row = [];
+    const cell = c => `<td style="width:50%;vertical-align:top;border-bottom:1px dotted #c9d1e3;padding:3px 8px 3px 0"><span style="font-size:7.8pt;color:#5a6380">${c.lab}</span><br>${c.val}</td>`;
+    cells.forEach(c=>{ if(c.w2){ if(row.length){ rows += `<tr>${row.map(cell).join('')}${row.length===1?'<td></td>':''}</tr>`; row = []; } rows += `<tr><td colspan="2" style="vertical-align:top;border-bottom:1px dotted #c9d1e3;padding:3px 0"><span style="font-size:7.8pt;color:#5a6380">${c.lab}</span><br>${c.val}</td></tr>`; return; }
+      row.push(c); if(row.length===2){ rows += `<tr>${row.map(cell).join('')}</tr>`; row = []; } });
+    if(row.length) rows += `<tr>${row.map(cell).join('')}<td></td></tr>`;
+    k.replaceWith(tbl(rows, 'margin:6px 0'));
+  });
+  C.querySelectorAll('.tiles').forEach(t=>{ const L = [...t.children]; let rows = '';
+    for(let i=0;i<L.length;i+=3) rows += '<tr>'+L.slice(i,i+3).map(x=>`<td style="border:1px solid #c9d1e3;padding:8px 10px;width:33%;vertical-align:top">${x.innerHTML}</td>`).join('')+'</tr>';
+    t.replaceWith(tbl(rows, 'margin:8px 0;border-collapse:separate;border-spacing:6px')); });
+  C.querySelectorAll('.sign').forEach(sg=>{ const L = [...sg.children];
+    sg.replaceWith(tbl('<tr><td colspan="'+L.length+'" style="height:44px">&nbsp;</td></tr><tr>'+L.map(d=>{ const sub = d.querySelector('span'); const c = d.cloneNode(true); c.querySelector('span')?.remove();
+      return `<td style="border-top:1px solid #111a33;padding:4px 8px 0;text-align:center;font-size:8.5pt;vertical-align:top;width:${Math.floor(100/L.length)}%">${c.innerHTML||'&nbsp;'}${sub?`<br><span style="color:#5a6380">${sub.innerHTML}</span>`:''}</td>`; }).join('<td style="width:12px"></td>')+'</tr>', 'border-collapse:separate;border-spacing:0')); });
+  C.querySelectorAll('footer.r-foot').forEach(f=>{ const s = [...f.children]; f.replaceWith(tbl(`<tr><td style="font-size:7.5pt;color:#5a6380;border-top:1px solid #c9d1e3;padding-top:6px">${s[0]?.innerHTML||''}</td><td style="font-size:7.5pt;color:#5a6380;border-top:1px solid #c9d1e3;padding-top:6px;text-align:right">${s[1]?.innerHTML||''}</td></tr>`, 'margin-top:18px')); });
+  C.querySelectorAll('h2').forEach(h=>h.setAttribute('style', (h.getAttribute('style')||'')+';color:#002D82;font-size:11.5pt;border-left:4px solid #FFE600;padding:3px 8px;background:#f2f4fa;margin:16px 0 8px'));
+  C.querySelectorAll('h1').forEach(h=>h.setAttribute('style', (h.getAttribute('style')||'')+';color:#002D82;font-size:16pt;margin:6px 0 2px'));
+  return T.innerHTML;
+}
+const _emitReportAV = emitReport;
+emitReport = async function(mode){
+  if(mode!=='copy') return _emitReportAV.apply(this, arguments);
+  const _b = buildReport; buildReport = function(){ return paraWord(_b.apply(this, arguments)); };
+  try { return await _emitReportAV.apply(this, arguments); } finally { buildReport = _b; }
+};
+
+/* --- botón "Imprimir" también en la plataforma publicada (antes solo existía "Copiar para Word") --- */
+function imprimirInforme(){
+  const r = S.rep; if(!r) return; const s = stu(r.sid), K = {...RKINDS[r.kind]}; if(r.kind==='docf' && typeof DOC_LONG!=='undefined') K.t = DOC_LONG[r.item];
+  const w = window.open('', '_blank');
+  if(!w){ toast('El navegador bloqueó la ventana de impresión. Permite las ventanas emergentes para este sitio y vuelve a intentarlo.', true); return; }
+  S.data.folio = (S.data.folio||0) + 1; const folio = `UAA-${TODAY.getFullYear()}-${String(S.data.folio).padStart(4,'0')}`;
+  const ts = nowIso(); const inner = buildReport(r.kind, s, r, {folio, ts});
+  const who = s ? s.nombre : ''; const title = `${K.t}${who?' · '+who:''}`;
+  w.document.open(); w.document.write(fullDoc(inner, title).replace('</body>', '<script>window.addEventListener("load",()=>setTimeout(()=>window.print(),350));<\/script></body>')); w.document.close();
+  logEv(s ? s.id : '', 'Emitió informe', `${K.t} · folio ${folio}${K.periodo?` · ${fmtShort(r.desde)} a ${fmtShort(r.hasta)}`:''} · impreso`);
+  persist(); S.rep = null; render(); toast('Informe '+folio+' listo para imprimir o guardar como PDF');
+}
+document.addEventListener('click', e=>{ const el = e.target.closest?.('[data-act="rep-print"]'); if(!el) return; e.stopImmediatePropagation(); imprimirInforme(); }, true);
+const _renderModalAV = renderModal;
+renderModal = function(){ const r = _renderModalAV.apply(this, arguments);
+  const bar = document.querySelector('#modal .rep-actions'); const cp = bar && bar.querySelector('[data-act="rep-copy"]');
+  if(bar && cp && !bar.querySelector('[data-act="rep-print"]')){
+    const b = document.createElement('button'); b.className = 'btn primary'; b.dataset.act = 'rep-print'; b.innerHTML = `${ic('print','sm')} Imprimir`;
+    bar.insertBefore(b, bar.firstChild); cp.classList.remove('primary');
+    const note = bar.querySelector('.small.muted'); if(note && !S.dl) note.textContent = 'Imprimir abre el informe listo para imprimir o guardar como PDF, con el mismo formato. También puedes pegarlo en Word o Google Docs. Al emitir se asigna folio y queda registrado.';
+  }
+  return r; };
+
+/* ================= "No corresponde": instrumentos de la unidad que un estudiante no necesita ================= */
+/* Caso típico: estudiantes de la unidad que trabajan solo con la psicóloga. Desde la ficha se marca que no le corresponde
+   la anamnesis, la evaluación psicopedagógica, el PAI, el PACI o el PAEC (este último no, si es obligatorio por TEA),
+   y también el PAI de Psicología. Se apoya en la regla existente "Instrumentos que le corresponden" (s.ins_<k>='no'),
+   guarda el motivo, quién y cuándo (s.insNC[k]), deja de contar como pendiente y se puede deshacer o crear igual. */
+const NC_KINDS = {
+  anamnesis: {nombre:'Anamnesis', largo:'Anamnesis', crear:'Registrar anamnesis',
+    motivos:['Atención solo de psicología: la entrevista inicial la hizo psicología','Ya existe entrevista de ingreso en otro registro','Apoyo acotado o de seguimiento','Otro motivo']},
+  evaluaciones: {nombre:'Evaluación', largo:'Evaluación psicopedagógica', crear:'Registrar evaluación',
+    motivos:['Atención solo de psicología, sin apoyo pedagógico','Cuenta con evaluación externa vigente','Apoyo acotado o de seguimiento','Otro motivo']},
+  pai: {nombre:'PAI', largo:'Plan de Apoyo Individual (PAI)', crear:'Crear PAI',
+    motivos:['Atención solo de psicología, sin apoyo pedagógico','Apoyo acotado o de seguimiento, sin objetivos individuales','Estudiante en evaluación o derivación','Otro motivo']},
+  paci: {nombre:'PACI', largo:'Plan de Adecuaciones Curriculares Individualizado (PACI)', crear:'Crear PACI',
+    motivos:['No requiere adecuaciones curriculares de objetivos o contenidos','Atención solo de psicología, sin apoyo pedagógico','Otro motivo']},
+  paec: {nombre:'PAEC', largo:'Plan de Acompañamiento Emocional y Conductual (PAEC)', crear:'Crear PAEC',
+    motivos:['No presenta desregulación emocional o conductual','El acompañamiento se aborda en el PAI de Psicología','Otro motivo']},
+  psi: {nombre:'PAI de Psicología', largo:'PAI de Psicología',
+    motivos:['Atención puntual o de contención, sin plan de intervención','Seguimiento a cargo de un profesional externo','Lo acompaña otro profesional de la unidad','Otro motivo']}};
+const ncPuede = s => { const u = S.data.usuario; return !!u && (isCoord(u) || (typeof isPsi==='function' && isPsi(u)) || s?.referente===u); };
+/* registro del motivo; compatible con la marca anterior del PAI (s.paiNC) */
+const ncDe = (s, k) => !s ? null : k==='psi' ? s.psiNC : (s.insNC||{})[k] || (k==='pai' ? s.paiNC : null) || null;
+const ncActivo = (s, k) => k==='psi' ? !!s.psiNC && !s.psi : !!ncDe(s, k) && !aplica(s, k).on;
+function ncQuitar(s, k){
+  if(k==='psi'){ delete s.psiNC; return; }
+  if(s.insNC){ delete s.insNC[k]; if(!Object.keys(s.insNC).length) delete s.insNC; }
+  if(k==='pai') delete s.paiNC;
+  if(s['ins_'+k]==='no') delete s['ins_'+k];
+}
+(()=>{ const st = document.createElement('style'); st.textContent = `.nc-card{text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px;padding:30px 22px}
+.nc-card .nc-m{max-width:56ch;margin:0}
+.nc-hint{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}`; document.head.appendChild(st); })();
+STATUS_TXT.nc = 'no corresponde'; DOC_PILL.nc = ['none','No corresponde'];
+
+/* la marca anterior del PAI cuenta como "no corresponde" y el motivo aparece en la ficha */
+const _aplicaAW = aplica;
+aplica = function(s, k){
+  if(k==='pai' && s?.paiNC && !s.ins_pai && !docHecho(s,'pai')) return {on:false, why:'No corresponde: '+s.paiNC.motivo};
+  const r = _aplicaAW.apply(this, arguments); const x = (s?.insNC||{})[k];
+  return (!r.on && x && s['ins_'+k]==='no') ? {...r, why:`No corresponde: ${x.motivo}${x.obs?' ('+x.obs+')':''}`} : r;
+};
+/* la pestaña sigue visible mientras tenga la marca, para ver el motivo y poder deshacerla */
+const _tabVisibleAW = tabVisible;
+tabVisible = function(s, k){ return _tabVisibleAW.apply(this, arguments) || (NC_KINDS[k] && k!=='psi' && ncActivo(s, k)); };
+
+SCHEMA.ncPlan = [{sec:'No corresponde', note:'Registra por qué este estudiante no lo necesita. Deja de figurar como pendiente, el motivo queda a la vista en la ficha y se puede deshacer en cualquier momento.', fields:[
+  {k:'motivo', l:'Motivo', t:'select', req:1, o:()=>NC_KINDS[S.form?.ncKind||'pai'].motivos},
+  {k:'obs', l:'Observación (opcional)', t:'textarea', w:2, ph:'Ej.: asiste a sesiones de psicología quincenales; el apoyo pedagógico lo entrega el aula.'}]}];
+function ncAbrir(s, k){
+  const cur = ncDe(s, k) || {};
+  openForm({kind:'ncPlan', schema:'ncPlan', where:'modal', sid:s.id, ncKind:k, title:`${NC_KINDS[k].nombre}: no corresponde · ${s.nombreSocial||s.nombre}`, draft:{motivo:cur.motivo||'', obs:cur.obs||''}});
+}
+const _saveFormAW = saveForm;
+saveForm = function(){ const f = S.form;
+  if(f?.kind==='ncPlan'){ const miss = missingReq(SCHEMA.ncPlan, f.draft); if(miss.length){ f.err = miss; render(); return; }
+    const s = stu(f.sid), k = f.ncKind, K = NC_KINDS[k]; if(!s || !K){ S.form = null; render(); return; }
+    const reg = {motivo:f.draft.motivo, obs:String(f.draft.obs||'').trim(), por:S.data.usuario||'', en:nowIso()};
+    if(k==='psi') s.psiNC = reg; else { s.insNC = {...(s.insNC||{}), [k]:reg}; s['ins_'+k] = 'no'; if(k==='pai') delete s.paiNC; }
+    logEv(s.id, 'Registró', `${K.nombre}: no corresponde (${f.draft.motivo})`); S.form = null; persist(); render(); toast(`${K.nombre} marcado como "no corresponde"`); return; }
+  const r = _saveFormAW.apply(this, arguments);
+  if(f && S.form!==f){ const s = stu(f.sid) || (f.kind==='student' ? stu(S.sid) : null); let ch = false;
+    if(s){
+      /* si después se crea el documento, la marca deja de aplicar */
+      Object.keys(NC_KINDS).forEach(k=>{ if(!ncDe(s,k)) return;
+        const hecho = k==='psi' ? !!s.psi : docHecho(s, k);
+        /* o si en "Editar datos" el equipo volvió a marcarlo como que corresponde */
+        const vuelto = k!=='psi' && f.kind==='student' && s['ins_'+k]!=='no' && !(k==='pai' && s.paiNC && !s.ins_pai);
+        if(hecho || vuelto){ ncQuitar(s, k); ch = true; } });
+      if(ch) persist(); } }
+  return r; };
+document.addEventListener('click', e=>{
+  const el = e.target.closest?.('[data-act="nc-set"],[data-act="nc-undo"],[data-act="nc-undo-ok"]'); if(!el) return; e.stopImmediatePropagation();
+  const s = stu(el.dataset.sid || S.sid), k = el.dataset.k; if(!s || !NC_KINDS[k]) return;
+  if(!ncPuede(s)){ toast('Solo psicología, la referente del estudiante o coordinación pueden cambiar esto.', true); return; }
+  if(el.dataset.act==='nc-set') return ncAbrir(s, k);
+  if(el.dataset.act==='nc-undo'){ el.dataset.act = 'nc-undo-ok'; el.innerHTML = `${ic('alert','sm')} Confirmar: deshacer`; el.classList.add('danger'); setTimeout(()=>{ if(el.isConnected && el.dataset.act==='nc-undo-ok'){ el.dataset.act = 'nc-undo'; el.innerHTML = `${ic('back','sm')} Deshacer`; el.classList.remove('danger'); } }, 4000); return; }
+  ncQuitar(s, k); logEv(s.id, 'Editó', `${NC_KINDS[k].nombre}: se quitó "no corresponde"`); persist(); render(); toast('Listo: vuelve a figurar como pendiente');
+}, true);
+const ncTarjeta = (s, k, crearBtn) => { const x = ncDe(s, k), K = NC_KINDS[k];
+  return `<section class="glass card nc-card"><span class="avatar lg" style="opacity:.7">${ic('check')}</span><h2 style="margin:0">${esc(K.largo)}: no corresponde</h2>
+    <p class="nc-m"><b>${esc(x.motivo)}</b>${x.obs?`<br><span class="muted">${esc(x.obs)}</span>`:''}</p>
+    <p class="small muted" style="margin:0">Registrado por ${esc(whoName(x.por))} el ${esc(fmt(String(x.en).slice(0,10)))}. No figura como pendiente.</p>
+    ${ncPuede(s) ? `<div class="quick-actions" style="justify-content:center">${crearBtn}<button class="btn" data-act="nc-set" data-k="${k}">${ic('edit','sm')} Cambiar motivo</button><button class="btn" data-act="nc-undo" data-k="${k}">${ic('back','sm')} Deshacer</button></div>` : ''}</section>`; };
+/* el botón solo se ofrece si el instrumento hoy corresponde y no es obligatorio (PAEC por TEA) */
+const ncOfrecer = (s, k) => ncPuede(s) && !ncDe(s, k) && (()=>{ const a = aplica(s, k); return a.on && !a.fixed; })();
+
+/* --- Anamnesis, PAI, PACI y PAEC (pestañas de documento) --- */
+const _emptyDocAW = emptyDoc;
+emptyDoc = function(s, k){
+  if(!NC_KINDS[k]) return _emptyDocAW.apply(this, arguments);
+  if(ncActivo(s, k)) return `<div class="stack">${ncTarjeta(s, k, `<button class="btn primary" data-act="edit-doc" data-tab="${k}">${ic('plus','sm')} ${NC_KINDS[k].crear} igualmente</button>`)}</div>`;
+  let h = _emptyDocAW.apply(this, arguments); if(!ncOfrecer(s, k)) return h;
+  const btn = `<button class="btn xl" data-act="nc-set" data-k="${k}">${ic('x')} No corresponde ${NC_KINDS[k].nombre}</button>`;
+  const i = Math.max(h.indexOf('data-act="plan-ext"'), h.indexOf('data-act="anam-ext"'));
+  if(i>=0){ const j = h.indexOf('</button>', i) + 9; h = h.slice(0, j) + btn + h.slice(j); }
+  else h = h.replace(new RegExp(`(<button class="btn primary xl" data-act="edit-doc" data-tab="${k}">[\\s\\S]*?<\\/button>)`), `<div class="quick-actions" style="justify-content:center">$1${btn}</div>`);
+  return h;
+};
+/* --- Evaluaciones --- */
+const _vCollAW = vColl;
+vColl = function(s, key, embedded){
+  if(key!=='evaluaciones' || embedded || (s.evaluaciones||[]).length) return _vCollAW.apply(this, arguments);
+  if(ncActivo(s, 'evaluaciones')) return `<div class="stack">${ncTarjeta(s, 'evaluaciones', `<button class="btn primary" data-act="add-item" data-coll="evaluaciones">${ic('plus','sm')} Registrar evaluación igualmente</button>`)}</div>`;
+  const h = _vCollAW.apply(this, arguments); if(!ncOfrecer(s, 'evaluaciones')) return h;
+  return h + `<section class="glass card nc-hint" style="margin-top:16px"><p class="small muted" style="margin:0;max-width:60ch">¿El estudiante no necesita evaluación psicopedagógica, por ejemplo porque solo lo atiende psicología? Márcalo y dejará de figurar como pendiente.</p><button class="btn" data-act="nc-set" data-k="evaluaciones">${ic('x','sm')} No corresponde evaluación</button></section>`;
+};
+/* --- PAI de Psicología (pestaña Seguimiento socioemocional) --- */
+const _tabBodyAW = tabBody;
+tabBody = function(s){ let h = _tabBodyAW.apply(this, arguments);
+  if(S.tab!=='seguimiento' || s.psi || (S.form && S.form.where==='inline')) return h;
+  /* el estado vacío conserva el nombre antiguo ("Acompañamiento psicológico"): se unifica con el nombre del plan */
+  h = h.replace('<h2>Acompañamiento psicológico</h2></header><p class="muted">Registra el motivo, los objetivos y los profesionales externos.', `<h2>${PSIPAI_T}</h2></header><p class="muted">Plan propio de la psicóloga: motivo, objetivos, estrategias y profesionales externos. Sus sesiones marcan estos objetivos.`).replace('Iniciar acompañamiento</button>', `Crear ${PSIPAI_T}</button>`);
+  const a = h.indexOf('<section class="glass card"><header><h2>'+PSIPAI_T+'</h2></header>'); if(a<0) return h;
+  const b = h.indexOf('</section>', a) + 10;
+  if(s.psiNC) return h.slice(0, a) + ncTarjeta(s, 'psi', `<button class="btn primary" data-act="psi-edit">${ic('plus','sm')} Crear ${PSIPAI_T} igualmente</button>`) + h.slice(b);
+  if(!ncPuede(s)) return h;
+  const sec = h.slice(a, b).replace(/(<button class="btn primary" data-act="psi-edit">[\s\S]*?<\/button>)/, `<div class="quick-actions">$1<button class="btn" data-act="nc-set" data-k="psi">${ic('x','sm')} No corresponde ${PSIPAI_T}</button></div>`);
+  return h.slice(0, a) + sec + h.slice(b);
+};
+
+/* ================= Avisos que no corresponden: marcarlos con motivo desde el mismo aviso ================= */
+/* Algunos avisos no se resuelven creando algo (estudiante que egresó, fin del año escolar, familia que no entrega
+   la información). Desde el aviso se marca "No corresponde" con su motivo: deja de figurar, queda quién y cuándo,
+   y se puede deshacer desde el Resumen de la ficha. La marca va ligada al detalle del aviso: si cambia (por ejemplo,
+   se registra una sesión nueva y vuelven a pasar 3 semanas), el aviso vuelve a aparecer.
+   Para "Anamnesis / Evaluación / PAI / PACI sin ..." el botón abre el "No corresponde" del instrumento. */
+const AV_NC = {
+  'Más de 3 semanas sin sesiones realizadas': ['Egresó o fue dado de alta de la unidad','Terminó sus clases o su período de apoyo','Ausencia prolongada o licencia','Lo atiende otro profesional','Otro motivo'],
+  'Reevaluación de cierre de año pendiente': ['Egresa de la unidad','No fue posible aplicarla este año (inasistencia u otra causa)','Se reevaluará al inicio del próximo año','Ya está reevaluado fuera de la plataforma','Otro motivo'],
+  'Reevaluación pendiente': ['Egresa de la unidad','Se reevaluará al inicio del próximo año','Ya está reevaluado fuera de la plataforma','Otro motivo'],
+  'Falta la información de la familia para una respuesta segura': ['Se solicitó y la familia no la entregó','Ya está registrada en otro documento','No corresponde para este estudiante','Otro motivo'],
+  'Informe psicopedagógico en borrador': ['No se emitirá informe de esta evaluación','El informe se emitió fuera de la plataforma','Otro motivo']};
+const AV_INSTR = {'Anamnesis sin registrar':'anamnesis', 'Evaluación sin registrar':'evaluaciones', 'PAI sin elaborar':'pai', 'PACI sin elaborar':'paci'};
+const avKey = a => { const t = a.t+'|'+(a.d||''); let h = 0; for(let i=0;i<t.length;i++) h = (h*31 + t.charCodeAt(i))|0; return 'a'+(h>>>0).toString(36); };
+const avOculto = (s, a) => !!(s?.avisosNC||{})[avKey(a)];
+
+/* la reevaluación de cierre cuenta aunque se haya aplicado con otra versión de la prueba (por ejemplo, las cargadas desde Drive) */
+const reevalCubierta = (s, e) => (s.evaluaciones||[]).some(r=>r.etapa===REEVAL && r.fecha>e.fecha && String(r.fecha).slice(0,4)===String(e.fecha).slice(0,4));
+
+const _alertsForAX = alertsFor;
+alertsFor = function(s){ let A = _alertsForAX.apply(this, arguments);
+  if(A.some(a=>a.t==='Reevaluación de cierre de año pendiente') && !reevalPend(s).some(e=>!reevalCubierta(s, e))) A = A.filter(a=>a.t!=='Reevaluación de cierre de año pendiente');
+  return s?.avisosNC ? A.filter(a=>!avOculto(s, a)) : A; };
+
+/* el botón se agrega a las filas de aviso ya dibujadas (Inicio, Pendientes y pestañas de la ficha) */
+function avBotones(){
+  document.querySelectorAll('li.rowi.lv-info[data-act="open"][data-sid]:not([data-avnc])').forEach(li=>{ li.dataset.avnc = '1';
+    const s = stu(li.dataset.sid); if(!s || !ncPuede(s)) return;
+    const tEl = li.querySelector('.main > .t'); if(!tEl) return; const lv = tEl.querySelector('.lvl');
+    const t = tEl.textContent.slice(lv ? lv.textContent.length : 0).trim(); const ds = [...li.querySelectorAll('.main > .t ~ .d')].map(x=>x.textContent).join('');
+    const a = alertsFor(s).find(x=>x.lvl==='info' && x.t===t && (x.d||'')===ds) || alertsFor(s).find(x=>x.lvl==='info' && x.t===t); if(!a) return;
+    const k = AV_INSTR[a.t]; if(!AV_NC[a.t] && !(k && NC_KINDS[k] && aplica(s,k).on && !aplica(s,k).fixed)) return;
+    const b = document.createElement('button'); b.className = 'btn sm av-nc'; b.type = 'button'; b.innerHTML = `${ic('x','sm')} No corresponde`;
+    if(k){ b.dataset.act = 'nc-set'; b.dataset.k = k; b.title = 'Marcar que a este estudiante no le corresponde'; }
+    else { b.dataset.act = 'av-nc'; b.dataset.key = avKey(a); b.dataset.t = a.t; b.dataset.d = a.d||''; b.title = 'Marcar que este aviso no corresponde'; }
+    b.dataset.sid = s.id; const end = li.querySelector(':scope > .end'); li.insertBefore(b, end || null); });
+}
+const _renderAX = render;
+render = function(){ const r = _renderAX.apply(this, arguments); try{ avBotones(); }catch(err){ console.warn(err); } return r; };
+document.addEventListener('toggle', ()=>{ try{ avBotones(); }catch(err){} }, true);
+(()=>{ const st = document.createElement('style'); st.textContent = `.rowi .av-nc{flex:none;margin-left:auto;white-space:nowrap}
+.rowi .av-nc + .end{margin-left:6px}
+@media (max-width:640px){.rowi .av-nc{padding:4px 8px;font-size:12px}}
+.av-oc{margin:0;padding-left:18px}.av-oc li{margin:4px 0}`; document.head.appendChild(st); })();
+
+SCHEMA.avNC = [{sec:'Aviso que no corresponde', note:'Indica por qué este aviso no aplica. Deja de figurar en los pendientes; queda registrado quién lo marcó y se puede deshacer desde el Resumen de la ficha.', fields:[
+  {k:'motivo', l:'Motivo', t:'select', req:1, o:()=>AV_NC[S.form?.avT]||['Otro motivo']},
+  {k:'obs', l:'Observación (opcional)', t:'textarea', w:2, ph:'Ej.: egresó de la unidad en noviembre; la familia fue citada dos veces.'}]}];
+document.addEventListener('click', e=>{
+  const el = e.target.closest?.('[data-act="av-nc"],[data-act="av-undo"]'); if(!el) return; e.stopImmediatePropagation(); e.preventDefault();
+  const s = stu(el.dataset.sid); if(!s) return;
+  if(!ncPuede(s)){ toast('Solo psicología, la referente del estudiante o coordinación pueden cambiar esto.', true); return; }
+  if(el.dataset.act==='av-nc'){ S.modal = null;
+    openForm({kind:'avNC', schema:'avNC', where:'modal', sid:s.id, avKey:el.dataset.key, avT:el.dataset.t, avD:el.dataset.d, title:`${el.dataset.t} · ${s.nombreSocial||s.nombre}`, draft:{motivo:'', obs:''}}); return; }
+  const x = (s.avisosNC||{})[el.dataset.key]; if(!x) return;
+  delete s.avisosNC[el.dataset.key]; if(!Object.keys(s.avisosNC).length) delete s.avisosNC;
+  logEv(s.id, 'Editó', `Aviso "${x.t}": se quitó "no corresponde"`); persist(); render(); toast('Listo: el aviso vuelve a figurar');
+}, true);
+const _saveFormAX = saveForm;
+saveForm = function(){ const f = S.form;
+  if(f?.kind!=='avNC') return _saveFormAX.apply(this, arguments);
+  const miss = missingReq(SCHEMA.avNC, f.draft); if(miss.length){ f.err = miss; render(); return; }
+  const s = stu(f.sid); if(!s){ S.form = null; render(); return; }
+  s.avisosNC = {...(s.avisosNC||{}), [f.avKey]:{t:f.avT, d:f.avD, motivo:f.draft.motivo, obs:String(f.draft.obs||'').trim(), por:S.data.usuario||'', en:nowIso()}};
+  logEv(s.id, 'Registró', `Aviso "${f.avT}": no corresponde (${f.draft.motivo})`); S.form = null; persist(); render(); toast('Aviso marcado como "no corresponde"');
+};
+/* en el Resumen de la ficha: avisos marcados, con su motivo y la opción de deshacer */
+const _instrNotaAX = instrNota;
+instrNota = function(s){ const h = _instrNotaAX.apply(this, arguments);
+  const L = Object.entries(s.avisosNC||{}); if(!L.length) return h;
+  return h + `<div class="instr-off"><p class="small muted"><b>Avisos que no corresponden:</b></p><ul class="av-oc small">${L.map(([k,x])=>`<li><b>${esc(x.t)}</b>: ${esc(x.motivo)}${x.obs?` (${esc(x.obs)})`:''} <span class="muted">· ${esc(whoName(x.por))}, ${esc(fmt(String(x.en).slice(0,10)))}</span>${ncPuede(s)?` <button class="btn sm" data-act="av-undo" data-sid="${s.id}" data-key="${k}">${ic('back','sm')} Deshacer</button>`:''}</li>`).join('')}</ul></div>`;
+};
+
 cloudBoot();
 </script>
